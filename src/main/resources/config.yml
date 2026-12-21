@@ -1,0 +1,68 @@
+# ---------------- AquaGuard config ----------------
+
+alerts:
+  prefix: "&b&lAquaGuard &8» "
+  # Per player + check: alert again only after this many seconds, unless severity rises
+  cooldown-seconds: 30
+  # Only alert once every N violations per check (1 = every flag)
+  every: 1
+
+discord:
+  enabled: false
+  # Discord channel -> Edit Channel -> Integrations -> Webhooks -> New Webhook -> Copy URL
+  webhook-url: "PASTE_WEBHOOK_URL_HERE"
+  username: "AquaGuard"
+  color: 15158332
+
+punishments:
+  # Only HIGH-severity findings from checks marked "punishable: true" can trigger this.
+  enabled: false
+  violations: 15
+  # Placeholders: {player} {check} {vl}
+  command: "ban {player} AquaGuard: {check}"
+
+vl-decay-seconds: 60
+
+# Checks are skipped for a player while their connection or the server is unstable.
+lag:
+  max-ping: 250        # ms
+  max-jitter: 100      # ms spread between lowest and highest ping over ~2 seconds
+  min-tps: 18.5
+  max-mspt: 40.0
+
+# If many different players flag the same check at once, it is probably a server/lag problem,
+# not cheaters: alerts for that check are paused (still logged to flags.log).
+circuit-breaker:
+  window-seconds: 120
+  min-players: 4          # or 40% of online players, whichever is higher
+  online-fraction: 0.4
+  pause-minutes: 15
+
+# mode: alert  -> staff are alerted (in-game + Discord)
+# mode: shadow -> only written to flags.log (use this while tuning a check)
+# punishable: only checks with strong evidence should ever be allowed to punish.
+checks:
+  LungeSwap:
+    enabled: true
+    mode: alert
+    punishable: true
+    window-seconds: 60
+    low: 3
+    medium: 5
+    high: 8
+  NoSwingThrow:
+    enabled: true
+    mode: alert
+    punishable: true
+    window-seconds: 120
+    low: 3
+    medium: 5
+    high: 8
+  MaceSwap:
+    enabled: true
+    mode: alert
+    punishable: false    # quick swaps can also come from mouse bindings/optimisers
+    window-seconds: 60
+    low: 2
+    medium: 4
+    high: 6
