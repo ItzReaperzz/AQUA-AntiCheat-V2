@@ -10,9 +10,7 @@ public final class LaunchListener implements Listener {
 
     private final AquaGuard plugin;
 
-    public LaunchListener(AquaGuard plugin) {
-        this.plugin = plugin;
-    }
+    public LaunchListener(AquaGuard plugin) { this.plugin = plugin; }
 
     @EventHandler(ignoreCancelled = true)
     public void onLaunch(ProjectileLaunchEvent event) {
@@ -21,6 +19,9 @@ public final class LaunchListener implements Listener {
         if (!type.equals("ENDER_PEARL") && !type.equals("WIND_CHARGE")) return;
 
         PlayerData data = plugin.peek(player.getUniqueId());
-        if (data != null) plugin.checks().onLaunch(data, System.currentTimeMillis());
+        if (data == null) return;
+        synchronized (data) {
+            plugin.pipeline().launch(data, System.currentTimeMillis());
+        }
     }
 }

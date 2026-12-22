@@ -10,7 +10,7 @@ import java.util.function.Supplier;
 
 /**
  * Auto-mace: while falling, the mace is selected, used to hit, and swapped away again inside ONE client tick.
- * Not rated as strong evidence on its own (mouse bindings can do this), so it ships as non-punishable.
+ * Not rated as strong evidence on its own (mouse bindings can do this), so it ships as alert-only and experimental.
  */
 public final class MaceSwapCheck extends Check {
 

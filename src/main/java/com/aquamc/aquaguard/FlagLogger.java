@@ -8,7 +8,10 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
-/** Appends every finding (alert, shadow or muted) to plugins/AquaGuard/flags.log for staff review. */
+/**
+ * Appends every finding to plugins/AquaGuard/flags.log. Phase 0: the file rotates when it exceeds
+ * flags-log.max-mb, keeping flags-log.keep old copies (flags.log.1 is the newest).
+ */
 public final class FlagLogger {
 
     private final AquaGuard plugin;
@@ -25,20 +28,36 @@ public final class FlagLogger {
     }
 
     public void log(String line) {
-        exec.execute(() -> {
-            try {
-                plugin.getDataFolder().mkdirs();
-                try (PrintWriter w = new PrintWriter(new FileWriter(file, true))) {
-                    w.println(line);
-                }
-            } catch (IOException e) {
-                plugin.getLogger().warning("Could not write flags.log: " + e.getMessage());
+        exec.execute(() -> write(line));
+    }
+
+    private void write(String line) {
+        try {
+            plugin.getDataFolder().mkdirs();
+            long maxBytes = plugin.getConfig().getLong("flags-log.max-mb", 5) * 1024L * 1024L;
+            int keep = Math.max(1, plugin.getConfig().getInt("flags-log.keep", 3));
+            if (file.exists() && file.length() >= maxBytes) rotate(keep);
+            try (PrintWriter w = new PrintWriter(new FileWriter(file, true))) {
+                w.println(line);
             }
-        });
+        } catch (IOException e) {
+            plugin.getLogger().warning("Could not write flags.log: " + e.getMessage());
+        }
+    }
+
+    private void rotate(int keep) {
+        File dir = plugin.getDataFolder();
+        File oldest = new File(dir, "flags.log." + keep);
+        if (oldest.exists()) oldest.delete();
+        for (int i = keep - 1; i >= 1; i--) {
+            File f = new File(dir, "flags.log." + i);
+            if (f.exists()) f.renameTo(new File(dir, "flags.log." + (i + 1)));
+        }
+        file.renameTo(new File(dir, "flags.log.1"));
     }
 
     public void close() {
         exec.shutdown();
-        try { exec.awaitTermination(2, TimeUnit.SECONDS); } catch (InterruptedException ignored) { }
+        try { exec.awaitTermination(2, TimeUnit.SECONDS); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
     }
 }

@@ -7,7 +7,7 @@ description: Anticheat for AQUA MC
 commands:
   aquaguard:
     description: AquaGuard main command
-    usage: /aquaguard <alerts|reload|testalert>
+    usage: /aquaguard <alerts|status|stats|reload|testalert>
     aliases: [ag]
     permission: aquaguard.admin
 permissions:

@@ -5,79 +5,73 @@ import com.aquamc.aquaguard.checks.LungeSwapCheck;
 import com.aquamc.aquaguard.checks.MaceSwapCheck;
 import com.aquamc.aquaguard.checks.NoSwingThrowCheck;
 
-import java.util.HashMap;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 
+/** Owns the implemented checks and their per-check settings. Pure logic, no Bukkit. */
 public final class CheckManager {
 
-    private record Settings(boolean enabled, String mode, boolean punishable) { }
+    /** Defaults for every implemented check. Adding a check means adding its defaults here and in config.yml. */
+    public static final Map<String, SettingsLoader.Defaults> DEFAULTS = Map.of(
+            "LungeSwap", new SettingsLoader.Defaults(60, 3, 5, 8),
+            "NoSwingThrow", new SettingsLoader.Defaults(120, 3, 5, 8),
+            "MaceSwap", new SettingsLoader.Defaults(60, 2, 4, 6));
 
-    private final AquaGuard plugin;
     private final List<Check> checks;
-    private volatile Map<String, Thresholds> thresholds = Map.of();
-    private volatile Map<String, Settings> settings = Map.of();
+    private volatile Map<String, CheckSettings> settings = Map.of();
 
-    public CheckManager(AquaGuard plugin) {
-        this.plugin = plugin;
-        // Register new checks here. Each reads its thresholds from the cached config map.
+    public CheckManager(ConfigSource cfg, List<String> warnings) {
         this.checks = List.of(
-                new LungeSwapCheck(() -> thresholds.get("LungeSwap")),
-                new NoSwingThrowCheck(() -> thresholds.get("NoSwingThrow")),
-                new MaceSwapCheck(() -> thresholds.get("MaceSwap"))
-        );
-        reload();
+                new LungeSwapCheck(thresholdsFor("LungeSwap")),
+                new NoSwingThrowCheck(thresholdsFor("NoSwingThrow")),
+                new MaceSwapCheck(thresholdsFor("MaceSwap")));
+        reload(cfg, warnings);
     }
 
-    /** Re-reads config.yml into immutable maps (safe to read from Netty threads). */
-    public void reload() {
-        Map<String, Thresholds> thr = new HashMap<>();
-        Map<String, Settings> set = new HashMap<>();
-        var c = plugin.getConfig();
-        for (Check check : checks) {
-            String p = "checks." + check.name() + ".";
-            thr.put(check.name(), new Thresholds(
-                    c.getLong(p + "window-seconds", 60) * 1000L,
-                    c.getInt(p + "low", 3),
-                    c.getInt(p + "medium", 5),
-                    c.getInt(p + "high", 8)));
-            set.put(check.name(), new Settings(
-                    c.getBoolean(p + "enabled", true),
-                    c.getString(p + "mode", "alert").toLowerCase(),
-                    c.getBoolean(p + "punishable", false)));
+    private Supplier<Thresholds> thresholdsFor(String name) {
+        return () -> settings.get(name).thresholds();
+    }
+
+    /** Re-reads every check's settings. Checks pick up new thresholds on their next call. */
+    public void reload(ConfigSource cfg, List<String> warnings) {
+        Map<String, CheckSettings> m = new LinkedHashMap<>();
+        for (Check c : checks) {
+            m.put(c.name(), SettingsLoader.load(c.name(), DEFAULTS.get(c.name()), cfg, warnings));
         }
-        this.thresholds = Map.copyOf(thr);
-        this.settings = Map.copyOf(set);
+        settings = Collections.unmodifiableMap(m);
     }
 
-    public boolean enabled(Check c) { return settings.get(c.name()).enabled(); }
-    public String mode(Check c) { return settings.get(c.name()).mode(); }
-    public boolean punishable(Check c) { return settings.get(c.name()).punishable(); }
+    public CheckSettings settings(String name) { return settings.get(name); }
+
     public List<Check> all() { return checks; }
 
-    /** Runs every enabled check on one finished client tick. */
-    public void run(PlayerData data, TickContext ctx, long now, boolean ok) {
+    /** Runs every enabled check on one finished client tick. A throwing check is reported and skipped. */
+    public void run(PlayerData d, TickContext ctx, long now, boolean ok, FindingSink sink) {
         for (Check check : checks) {
-            if (!enabled(check)) continue;
+            CheckSettings s = settings.get(check.name());
+            if (s == null || !s.enabled()) continue;
             try {
-                Finding f = check.onTick(data, ctx, now, ok);
-                if (f != null) plugin.violations().flag(check, data, f);
-                for (Finding extra : check.afterTick(data, now)) plugin.violations().flag(check, data, extra);
+                Finding f = check.onTick(d, ctx, now, ok);
+                if (f != null) sink.onFinding(check, d, f);
+                for (Finding extra : check.afterTick(d, now)) sink.onFinding(check, d, extra);
             } catch (Throwable t) {
-                // A broken check must never kick players or crash the pipeline.
-                plugin.getLogger().warning("Check " + check.name() + " threw: " + t);
+                sink.onCheckError(check.name(), t);
             }
         }
     }
 
-    /** Main-thread notification: a pearl / wind charge was launched by this player. */
-    public void onLaunch(PlayerData data, long now) {
+    /** A pearl or wind charge was launched by this player. */
+    public void onLaunch(PlayerData d, long now, FindingSink sink) {
         for (Check check : checks) {
-            if (!enabled(check)) continue;
+            CheckSettings s = settings.get(check.name());
+            if (s == null || !s.enabled()) continue;
             try {
-                for (Finding f : check.onLaunch(data, now)) plugin.violations().flag(check, data, f);
+                for (Finding f : check.onLaunch(d, now)) sink.onFinding(check, d, f);
             } catch (Throwable t) {
-                plugin.getLogger().warning("Check " + check.name() + " threw: " + t);
+                sink.onCheckError(check.name(), t);
             }
         }
     }

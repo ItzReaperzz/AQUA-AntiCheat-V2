@@ -1,8 +1,16 @@
-# AquaGuard v0.2
+# AquaGuard v0.3
 
 Anticheat plugin for **Paper / Leaf 1.21.11**, built on PacketEvents.
 
-## What's new in v0.2
+## What's new in v0.3
+- **Phase 0:** every packet is guarded (errors are counted, not thrown into Netty); flags.log rotates; CI fails when tests fail; the usage text is complete.
+- **Phase 1 infrastructure:** movement history, knockback history, effect state, block snapshot, placement/break/container/totem event logs.
+- **Pure detection core:** the pipeline, checks and config have no Bukkit dependency, so they are unit-tested with recorded traces (`src/test/resources/traces`).
+- **Per-check config** under `checks.<Name>`, shadow mode by default, and `/aquaguard stats` for shadow counts.
+- **Status split:** `/aquaguard status` lists implemented, experimental and pending checks separately. See `docs/DETECTIONS.md`.
+- **No automatic punishments.** The punishment setting from v0.2 was removed.
+
+## Earlier: what's new in v0.2
 - **Client tick tracker:** actions are grouped by the client's own tick-end marker (modern Java clients, 1.21.2+).
   Two actions inside one tick are strong evidence; two packets arriving close together are not.
   Checks only run when the tick markers arrive at ~20/s.
@@ -22,7 +30,7 @@ Anticheat plugin for **Paper / Leaf 1.21.11**, built on PacketEvents.
 ```
 gradle build     # also runs the unit tests (cheat patterns must flag, normal play must not)
 ```
-Jar: `build/libs/AquaGuard-0.2.0.jar`.
+Jar: `build/libs/AquaGuard-0.3.0.jar`.
 
 ## Install
 1. Put PacketEvents and the AquaGuard jar in `plugins/`, start once, edit `plugins/AquaGuard/config.yml`.
@@ -31,7 +39,7 @@ Jar: `build/libs/AquaGuard-0.2.0.jar`.
 
 ## Tuning advice
 Start every check in `mode: shadow`, read `flags.log` while normal players fight, then move checks to `alert`.
-Keep `punishments.enabled: false` until alerts have been reviewed by staff on real matches.
+There is no punishment setting. Checks only log, count, or alert staff.
 
 ## Known limits
 - Off-hand items are not tracked (only main-hand throws are checked).

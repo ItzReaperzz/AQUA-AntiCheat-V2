@@ -1,5 +1,8 @@
 package com.aquamc.aquaguard;
 
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -7,11 +10,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ThreadLocalRandom;
 
-/** Per-player state. Packet handling runs on Netty threads; samplers and Bukkit events run on the main thread. */
+/**
+ * Per-player state. Callers must hold the PlayerData monitor (synchronized (data) { ... }) around pipeline
+ * calls and sampler writes, so Netty packet threads and the main thread never interleave.
+ */
 public final class PlayerData {
 
-    /** A use-item packet (pearl / wind charge candidates), evaluated at the end of its tick. */
+    /** A use-item packet (pearl / wind charge candidate), evaluated at the end of its tick. */
     public static final class ThrowUse {
         public final long at;
         public boolean evaluated, throwable, swung, valid, counted;
@@ -28,10 +35,9 @@ public final class PlayerData {
     private final Map<String, Integer> violations = new ConcurrentHashMap<>();
     private final Map<String, Long> lastFlag = new ConcurrentHashMap<>();
     private final Map<String, SlidingCounter> counters = new ConcurrentHashMap<>();
-    /** check -> {time of last alert, severity ordinal of last alert} */
     public final Map<String, long[]> lastAlert = new ConcurrentHashMap<>();
 
-    // client tick tracking (Netty thread)
+    // client tick tracking
     private final List<Action> pending = new ArrayList<>();
     private final ArrayDeque<Long> tickEnds = new ArrayDeque<>();
     private int currentSlot, slotAtTickStart;
@@ -39,13 +45,13 @@ public final class PlayerData {
     private double lastY, fallDistance, peakFall;
     private boolean haveY;
 
-    // written by the main-thread sampler, read by Netty threads
+    // written by the sampler / packet handler
     public volatile boolean modern;
     public volatile boolean bypass;
     public volatile String[] hotbar = new String[9];
     private final ArrayDeque<Integer> pings = new ArrayDeque<>();
 
-    // throw tracking (shared between threads, guarded by throwLock)
+    // throw tracking
     public final Object throwLock = new Object();
     public final ArrayDeque<ThrowUse> uses = new ArrayDeque<>();
     public final ArrayDeque<Long> launches = new ArrayDeque<>();
@@ -54,6 +60,17 @@ public final class PlayerData {
     private String caseId;
     private long caseLastAt;
     private int caseFindings;
+
+    // Phase 1 infrastructure
+    public volatile EffectState effects = EffectState.NONE;
+    public volatile WorldSnapshot world = new WorldSnapshot();
+    public final MovementHistory movement = new MovementHistory(40);
+    public final VelocityHistory knockback = new VelocityHistory(16);
+    public final EventLog placements = new EventLog(64);
+    public final EventLog breaks = new EventLog(64);
+    public final EventLog containerOpens = new EventLog(16);
+    public final EventLog containerClicks = new EventLog(128);
+    public final EventLog totemPops = new EventLog(16);
 
     public PlayerData(UUID uuid, String name) {
         this.uuid = uuid;
@@ -88,14 +105,13 @@ public final class PlayerData {
 
     // ---------------- cases ----------------
 
-    /** Findings for one player within 10 minutes of each other share a case id. */
+    /** Findings for one player within 10 minutes of each other share a case id, e.g. AG-1221-K7MA. */
     public synchronized String touchCase(long now) {
         if (caseId == null || now - caseLastAt > 600_000L) {
             StringBuilder sb = new StringBuilder("AG-");
-            java.time.ZonedDateTime t = java.time.ZonedDateTime.ofInstant(
-                    java.time.Instant.ofEpochMilli(now), java.time.ZoneOffset.UTC);
+            ZonedDateTime t = ZonedDateTime.ofInstant(Instant.ofEpochMilli(now), ZoneOffset.UTC);
             sb.append(String.format("%02d%02d-", t.getMonthValue(), t.getDayOfMonth()));
-            java.util.concurrent.ThreadLocalRandom r = java.util.concurrent.ThreadLocalRandom.current();
+            ThreadLocalRandom r = ThreadLocalRandom.current();
             for (int i = 0; i < 4; i++) sb.append(ID_CHARS.charAt(r.nextInt(ID_CHARS.length())));
             caseId = sb.toString();
             caseFindings = 0;
@@ -140,8 +156,10 @@ public final class PlayerData {
         return modern && tickEnds.size() >= 30 && tickEnds.size() <= 50;
     }
 
-    public void onMove(boolean hasPosition, double y, boolean onGround) {
+    /** Position update. Fall distance accumulates while airborne and resets on the ground. */
+    public void onMove(long now, boolean hasPosition, double x, double y, double z, boolean onGround) {
         if (hasPosition) {
+            movement.add(new MovementHistory.Sample(now, x, y, z, onGround));
             if (haveY && !onGround) fallDistance = Math.max(0, fallDistance + (lastY - y));
             lastY = y;
             haveY = true;
@@ -163,7 +181,7 @@ public final class PlayerData {
 
     public int ping() { synchronized (pings) { return pings.isEmpty() ? 0 : pings.peekLast(); } }
 
-    /** Highest minus lowest of the last ~2 seconds of ping samples. */
+    /** Highest minus lowest of the recent ping samples. */
     public int pingSpread() {
         synchronized (pings) {
             if (pings.isEmpty()) return 0;
