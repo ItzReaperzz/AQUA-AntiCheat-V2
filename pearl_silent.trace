@@ -1,0 +1,14 @@
+# Three pearl launches with no arm swing in the use tick (cooldown-free, real launches).
+HOTBAR 3 ENDER_PEARL
+PING 60 4
+1000 SLOT 3
+1000 TICK
+1100 USE
+1100 TICK
+1100 LAUNCH
+1300 USE
+1300 TICK
+1300 LAUNCH
+1500 USE
+1500 TICK
+1500 LAUNCH

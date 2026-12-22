@@ -1,0 +1,147 @@
+# ---------------- AquaGuard 0.4 config (Batch A) ----------------
+# There are NO automatic punishments in AquaGuard. Findings are only logged, counted or alerted.
+# Every check has its own block below. All checks run in SHADOW mode by default.
+
+alerts:
+  prefix: "&b&lAquaGuard &8» "
+  cooldown-seconds: 30
+  every: 1
+
+discord:
+  enabled: false
+  # Discord channel -> Edit Channel -> Integrations -> Webhooks -> New Webhook -> Copy URL
+  webhook-url: "PASTE_WEBHOOK_URL_HERE"
+  username: "AquaGuard"
+  color: 15158332
+
+vl-decay-seconds: 60
+
+flags-log:
+  max-mb: 5
+  keep: 3
+
+lag:
+  max-ping: 250
+  max-jitter: 100
+  min-tps: 18.5
+  max-mspt: 40.0
+
+circuit-breaker:
+  window-seconds: 120
+  min-players: 4
+  online-fraction: 0.4
+  pause-minutes: 15
+
+# mode: shadow -> logged + counted only (default). mode: alert -> also notifies staff. Never punishes.
+checks:
+  LungeSwap:
+    enabled: true
+    mode: shadow
+    window-seconds: 60
+    low: 3
+    medium: 5
+    high: 8
+  NoSwingThrow:
+    enabled: true
+    mode: shadow
+    window-seconds: 120
+    low: 3
+    medium: 5
+    high: 8
+  MaceSwap:
+    enabled: true
+    mode: shadow
+    window-seconds: 60
+    low: 2
+    medium: 4
+    high: 6
+  InvalidPackets:
+    enabled: true
+    mode: shadow
+    window-seconds: 60
+    low: 1
+    medium: 3
+    high: 5
+  PacketFlood:
+    enabled: true
+    mode: shadow
+    window-seconds: 60
+    low: 1
+    medium: 3
+    high: 6
+    max-packets-per-second: 150
+  NoSwing:
+    enabled: true
+    mode: shadow
+    window-seconds: 60
+    low: 3
+    medium: 6
+    high: 10
+  FastPlace:
+    enabled: true
+    mode: shadow
+    window-seconds: 60
+    low: 3
+    medium: 6
+    high: 10
+    min-gap-ms: 150
+  FastBreak:
+    enabled: true
+    mode: shadow
+    window-seconds: 60
+    low: 3
+    medium: 6
+    high: 10
+    min-gap-ms: 40
+  FastBow:
+    enabled: true
+    mode: shadow
+    window-seconds: 120
+    low: 1
+    medium: 2
+    high: 3
+    min-draw-ms: 900
+  FastProjectile:
+    enabled: true
+    mode: shadow
+    window-seconds: 60
+    low: 3
+    medium: 6
+    high: 10
+    min-gap-ms: 800
+  ChestStealer:
+    enabled: true
+    mode: shadow
+    window-seconds: 120
+    low: 1
+    medium: 2
+    high: 3
+    window-ms: 2000
+    min-gap-ms: 80
+    min-fast-gaps: 4
+  ActionInGui:
+    enabled: true
+    mode: shadow
+    window-seconds: 60
+    low: 1
+    medium: 3
+    high: 5
+    grace-ms: 250
+  AutoClickerMetronome:
+    enabled: true
+    mode: shadow
+    window-seconds: 120
+    low: 1
+    medium: 2
+    high: 3
+    sample-gaps: 80
+    min-agreement: 0.97
+  AutoClickerSustained:
+    enabled: true
+    mode: shadow
+    window-seconds: 60
+    low: 1
+    medium: 2
+    high: 3
+    window-ticks: 120
+    max-clicks-window: 96

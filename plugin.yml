@@ -1,0 +1,19 @@
+name: AquaGuard
+version: '${version}'
+main: com.aquamc.aquaguard.AquaGuard
+api-version: '1.21'
+depend: [packetevents]
+description: Anticheat for AQUA MC
+commands:
+  aquaguard:
+    description: AquaGuard main command
+    usage: /aquaguard <alerts|status|stats|reload|testalert>
+    aliases: [ag]
+    permission: aquaguard.admin
+permissions:
+  aquaguard.admin:
+    default: op
+  aquaguard.alerts:
+    default: op
+  aquaguard.bypass:
+    default: false
