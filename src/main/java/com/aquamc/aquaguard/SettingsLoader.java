@@ -1,15 +1,25 @@
 package com.aquamc.aquaguard;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
- * Reads checks.<name>.* with safe fallbacks. Any unknown mode becomes SHADOW. Invalid thresholds fall back
- * to defaults. Every problem is added to warnings so /aquaguard reload can show it.
+ * Reads checks.<name>.* with safe fallbacks. Unknown modes become SHADOW. Invalid thresholds and non-positive
+ * parameters fall back to defaults. Every problem is added to warnings so /aquaguard reload can show it.
  */
 public final class SettingsLoader {
 
-    public record Defaults(long windowSeconds, int low, int medium, int high) { }
+    public record Defaults(long windowSeconds, int low, int medium, int high, Map<String, Double> params) {
+        public Defaults {
+            params = params == null ? Map.of() : Map.copyOf(params);
+        }
+
+        public static Defaults of(long windowSeconds, int low, int medium, int high) {
+            return new Defaults(windowSeconds, low, medium, high, Map.of());
+        }
+    }
 
     private SettingsLoader() { }
 
@@ -29,7 +39,6 @@ public final class SettingsLoader {
         int low = c.getInt(p + "low", d.low());
         int med = c.getInt(p + "medium", d.medium());
         int high = c.getInt(p + "high", d.high());
-
         if (windowS <= 0) {
             warnings.add(name + ": window-seconds must be > 0, using " + d.windowSeconds());
             windowS = d.windowSeconds();
@@ -40,6 +49,16 @@ public final class SettingsLoader {
             med = d.medium();
             high = d.high();
         }
-        return new CheckSettings(name, enabled, mode, new Thresholds(windowS * 1000L, low, med, high));
+
+        Map<String, Double> params = new LinkedHashMap<>();
+        for (Map.Entry<String, Double> e : d.params().entrySet()) {
+            double v = c.getDouble(p + e.getKey(), e.getValue());
+            if (!(v > 0)) {
+                warnings.add(name + ": " + e.getKey() + " must be > 0, using " + e.getValue());
+                v = e.getValue();
+            }
+            params.put(e.getKey(), v);
+        }
+        return new CheckSettings(name, enabled, mode, new Thresholds(windowS * 1000L, low, med, high), params);
     }
 }

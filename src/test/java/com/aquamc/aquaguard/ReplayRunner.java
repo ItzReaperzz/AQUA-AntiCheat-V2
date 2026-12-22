@@ -13,7 +13,11 @@ import java.util.UUID;
  *   <t> ATTACK | SWING | TICK       arm swing / attack / end of client tick
  *   <t> SLOT <n> | USE | LAUNCH     hotbar change / use-item packet / projectile launch
  *   <t> MOVE <x> <y> <z> <ground>   position update
- * Before the first timed line, 45 warm-up ticks run so the tick-marker trust rule is satisfied.
+ *   <t> RELEASE | PACKET | PLACE | BREAK | OPEN | CLOSE | CLICK
+ *   <t> LAUNCH [item]               projectile launch (default ENDER_PEARL)
+ *   <t> INVALID <reason words>      a packet field the protocol cannot produce
+ * Before the first timed line, 45 warm-up ticks run, and a synthetic tick is emitted every 50 ms between events,
+ * as a real client would send them. Explicit TICK lines mark where a tick ends.
  */
 public final class ReplayRunner {
 
@@ -22,6 +26,11 @@ public final class ReplayRunner {
     private ReplayRunner() { }
 
     public static List<Hit> run(List<String> lines) {
+        return run(lines, java.util.Map.of());
+    }
+
+    /** Same as run(lines) with per-check configuration overrides, e.g. "checks.FastPlace.min-gap-ms" -> 80. */
+    public static List<Hit> run(List<String> lines, java.util.Map<String, ?> config) {
         List<Hit> hits = new ArrayList<>();
         long[] clock = {0};
         FindingSink sink = new FindingSink() {
@@ -32,7 +41,7 @@ public final class ReplayRunner {
                 throw new AssertionError("check " + check + " threw", t);
             }
         };
-        CheckManager checks = new CheckManager(new TestConfig(java.util.Map.of()), new ArrayList<>());
+        CheckManager checks = new CheckManager(new TestConfig(config), new ArrayList<>());
         Pipeline pipe = new Pipeline(checks, sink);
         LagGate gate = new LagGate(new LagGate.Limits(250, 100, 18.5, 40));
         PlayerData d = new PlayerData(UUID.nameUUIDFromBytes("replay".getBytes()), "Replay");
@@ -43,6 +52,7 @@ public final class ReplayRunner {
         d.hotbar = hotbar.clone();
 
         boolean warmed = false;
+        long lastTick = Long.MIN_VALUE;
         for (String raw : lines) {
             String line = raw.strip();
             if (line.isEmpty() || line.startsWith("#")) continue;
@@ -69,6 +79,13 @@ public final class ReplayRunner {
                     clock[0] = wt;
                     pipe.tickEnd(d, wt, gate);
                 }
+                lastTick = t - 50;
+            }
+            // A real client sends a tick marker every 50 ms: fill the gap with synthetic ticks before this event.
+            while (lastTick + 50 < t) {
+                lastTick += 50;
+                clock[0] = lastTick;
+                pipe.tickEnd(d, lastTick, gate);
             }
             clock[0] = t;
             switch (p[1]) {
@@ -76,10 +93,23 @@ public final class ReplayRunner {
                 case "SWING" -> pipe.action(d, new Action(Action.Type.SWING, -1, t));
                 case "SLOT" -> pipe.action(d, new Action(Action.Type.SLOT, Integer.parseInt(p[2]), t));
                 case "USE" -> pipe.use(d, t, d.currentSlot());
-                case "LAUNCH" -> pipe.launch(d, t);
+                case "LAUNCH" -> pipe.launch(d, t, p.length > 2 ? p[2] : "ENDER_PEARL");
+                case "RELEASE" -> pipe.release(d, t);
+                case "PACKET" -> pipe.packet(d, t);
+                case "INVALID" -> pipe.invalid(d, String.join(" ", Arrays.copyOfRange(p, 2, p.length)));
+                case "PLACE" -> pipe.place(d, t);
+                case "BREAK" -> pipe.breakBlock(d, t);
+                case "OPEN" -> pipe.containerOpen(d, t);
+                case "CLOSE" -> pipe.containerClose(d, t);
+                case "CLICK" -> pipe.containerClick(d, t);
                 case "MOVE" -> pipe.move(d, t, true, Double.parseDouble(p[2]), Double.parseDouble(p[3]),
                         Double.parseDouble(p[4]), Boolean.parseBoolean(p[5]));
-                case "TICK" -> pipe.tickEnd(d, t, gate);
+                case "TICK" -> {
+                    if (t > lastTick) {
+                        pipe.tickEnd(d, t, gate);
+                        lastTick = t;
+                    }
+                }
                 default -> throw new IllegalArgumentException("unknown trace command: " + line);
             }
         }

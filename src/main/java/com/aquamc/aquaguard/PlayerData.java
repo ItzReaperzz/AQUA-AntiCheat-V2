@@ -5,6 +5,7 @@ import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -27,6 +28,9 @@ public final class PlayerData {
     }
 
     private static final String ID_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    private static final int SWING_TICK_CAP = 200;
+    private static final int SWINGS_PER_TICK_CAP = 400;
+    private static final int INVALID_CAP = 100;
 
     private final UUID uuid;
     private final String name;
@@ -44,6 +48,20 @@ public final class PlayerData {
     private boolean slotKnown;
     private double lastY, fallDistance, peakFall;
     private boolean haveY;
+    private int tickIndex, swingsThisTick;
+    private final ArrayDeque<Integer> swingTicks = new ArrayDeque<>();
+    private final ArrayDeque<Integer> swingsPerTick = new ArrayDeque<>();
+
+    // per-check cursors (last timestamp already evaluated), so events are judged once
+    private final Map<String, Long> cursors = new HashMap<>();
+
+    // invalid packet reasons reported by the packet handler, drained at tick end
+    private final List<String> invalid = new ArrayList<>();
+
+    // use / release and container session state
+    private long lastUseAt = -1;
+    private boolean containerOpen;
+    private long containerOpenedAt = -1, containerClosedAt = -1;
 
     // written by the sampler / packet handler
     public volatile boolean modern;
@@ -61,7 +79,7 @@ public final class PlayerData {
     private long caseLastAt;
     private int caseFindings;
 
-    // Phase 1 infrastructure
+    // infrastructure
     public volatile EffectState effects = EffectState.NONE;
     public volatile WorldSnapshot world = new WorldSnapshot();
     public final MovementHistory movement = new MovementHistory(40);
@@ -71,6 +89,8 @@ public final class PlayerData {
     public final EventLog containerOpens = new EventLog(16);
     public final EventLog containerClicks = new EventLog(128);
     public final EventLog totemPops = new EventLog(16);
+    public final EventLog packets = new EventLog(600);
+    public final Map<String, EventLog> launchLogs = new ConcurrentHashMap<>();
 
     public PlayerData(UUID uuid, String name) {
         this.uuid = uuid;
@@ -105,7 +125,6 @@ public final class PlayerData {
 
     // ---------------- cases ----------------
 
-    /** Findings for one player within 10 minutes of each other share a case id, e.g. AG-1221-K7MA. */
     public synchronized String touchCase(long now) {
         if (caseId == null || now - caseLastAt > 600_000L) {
             StringBuilder sb = new StringBuilder("AG-");
@@ -135,7 +154,13 @@ public final class PlayerData {
 
     public void record(Action a) {
         pending.add(a);
-        if (a.type() == Action.Type.SLOT) currentSlot = a.slot();
+        if (a.type() == Action.Type.SLOT) {
+            currentSlot = a.slot();
+        } else if (a.type() == Action.Type.SWING) {
+            swingTicks.addLast(tickIndex);
+            while (swingTicks.size() > SWING_TICK_CAP) swingTicks.pollFirst();
+            swingsThisTick++;
+        }
     }
 
     public int currentSlot() { return currentSlot; }
@@ -146,12 +171,15 @@ public final class PlayerData {
         pending.clear();
         slotAtTickStart = currentSlot;
         peakFall = fallDistance;
+        swingsPerTick.addLast(swingsThisTick);
+        while (swingsPerTick.size() > SWINGS_PER_TICK_CAP) swingsPerTick.pollFirst();
+        swingsThisTick = 0;
+        tickIndex++;
         tickEnds.addLast(now);
         while (!tickEnds.isEmpty() && now - tickEnds.peekFirst() > 2000) tickEnds.pollFirst();
         return ctx;
     }
 
-    /** True for a modern client whose tick markers arrive at roughly 20/s. Checks must not run otherwise. */
     public boolean tickTrusted() {
         return modern && tickEnds.size() >= 30 && tickEnds.size() <= 50;
     }
@@ -168,6 +196,57 @@ public final class PlayerData {
         if (fallDistance > peakFall) peakFall = fallDistance;
     }
 
+    // ---------------- Batch A state ----------------
+
+    public List<Integer> swingTickList() { return new ArrayList<>(swingTicks); }
+    public void clearSwingTicks() { swingTicks.clear(); }
+
+    public List<Integer> swingsPerTickList() { return new ArrayList<>(swingsPerTick); }
+    public void clearSwingsPerTick() { swingsPerTick.clear(); }
+
+    /** Last timestamp evaluated by a check, or Long.MIN_VALUE if none. */
+    public long cursor(String key) { return cursors.getOrDefault(key, Long.MIN_VALUE); }
+    public void setCursor(String key, long at) { cursors.put(key, at); }
+
+    public void addInvalid(String reason) {
+        if (invalid.size() < INVALID_CAP) invalid.add(reason);
+    }
+
+    public List<String> drainInvalid() {
+        List<String> out = new ArrayList<>(invalid);
+        invalid.clear();
+        return out;
+    }
+
+    public void setLastUse(long at) { lastUseAt = at; }
+
+    /** Returns the time of the last item use and forgets it (-1 if none). */
+    public long takeLastUse() {
+        long v = lastUseAt;
+        lastUseAt = -1;
+        return v;
+    }
+
+    /** Material name in a hotbar slot, or "" if unknown or empty. */
+    public String held(int slot) {
+        return slot >= 0 && slot < hotbar.length && hotbar[slot] != null ? hotbar[slot] : "";
+    }
+
+    public void openContainer(long now) {
+        containerOpen = true;
+        containerOpenedAt = now;
+        containerOpens.add(now);
+    }
+
+    public void closeContainer(long now) {
+        containerOpen = false;
+        containerClosedAt = now;
+    }
+
+    public boolean isContainerOpen() { return containerOpen; }
+    public long containerOpenedAt() { return containerOpenedAt; }
+    public long containerClosedAt() { return containerClosedAt; }
+
     // ---------------- ping ----------------
 
     public void addPing(int ping) {
@@ -181,7 +260,6 @@ public final class PlayerData {
 
     public int ping() { synchronized (pings) { return pings.isEmpty() ? 0 : pings.peekLast(); } }
 
-    /** Highest minus lowest of the recent ping samples. */
     public int pingSpread() {
         synchronized (pings) {
             if (pings.isEmpty()) return 0;

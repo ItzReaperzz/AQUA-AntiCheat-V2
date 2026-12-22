@@ -8,6 +8,7 @@ import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.entity.EntityResurrectEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.inventory.InventoryOpenEvent;
 import org.bukkit.event.player.PlayerVelocityEvent;
 import org.bukkit.util.Vector;
@@ -16,8 +17,9 @@ import java.util.UUID;
 import java.util.function.Consumer;
 
 /**
- * Phase 1 infrastructure: main-thread Bukkit events that the packet stream does not give directly
- * (placements, breaks, container use, totem pops, server knockback). Each write is done under the player monitor.
+ * Main-thread Bukkit events the packet stream does not give directly (placements, breaks, container sessions,
+ * totem pops, server knockback). Each write runs under the player monitor and goes through the Pipeline.
+ * Not compiled in this sandbox (needs the Paper API): verify on the first GitHub build.
  */
 public final class BukkitListeners implements Listener {
 
@@ -34,13 +36,13 @@ public final class BukkitListeners implements Listener {
     @EventHandler(ignoreCancelled = true)
     public void onPlace(BlockPlaceEvent e) {
         long now = System.currentTimeMillis();
-        with(e.getPlayer().getUniqueId(), d -> d.placements.add(now));
+        with(e.getPlayer().getUniqueId(), d -> plugin.pipeline().place(d, now));
     }
 
     @EventHandler(ignoreCancelled = true)
     public void onBreak(BlockBreakEvent e) {
         long now = System.currentTimeMillis();
-        with(e.getPlayer().getUniqueId(), d -> d.breaks.add(now));
+        with(e.getPlayer().getUniqueId(), d -> plugin.pipeline().breakBlock(d, now));
     }
 
     @EventHandler
@@ -48,14 +50,22 @@ public final class BukkitListeners implements Listener {
         HumanEntity h = e.getPlayer();
         if (!(h instanceof Player p)) return;
         long now = System.currentTimeMillis();
-        with(p.getUniqueId(), d -> d.containerOpens.add(now));
+        with(p.getUniqueId(), d -> plugin.pipeline().containerOpen(d, now));
+    }
+
+    @EventHandler
+    public void onClose(InventoryCloseEvent e) {
+        HumanEntity h = e.getPlayer();
+        if (!(h instanceof Player p)) return;
+        long now = System.currentTimeMillis();
+        with(p.getUniqueId(), d -> plugin.pipeline().containerClose(d, now));
     }
 
     @EventHandler
     public void onClick(InventoryClickEvent e) {
         if (!(e.getWhoClicked() instanceof Player p)) return;
         long now = System.currentTimeMillis();
-        with(p.getUniqueId(), d -> d.containerClicks.add(now));
+        with(p.getUniqueId(), d -> plugin.pipeline().containerClick(d, now));
     }
 
     @EventHandler

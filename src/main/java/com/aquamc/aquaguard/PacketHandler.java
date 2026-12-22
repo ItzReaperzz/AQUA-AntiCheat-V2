@@ -9,13 +9,14 @@ import com.github.retrooper.packetevents.protocol.player.ClientVersion;
 import com.github.retrooper.packetevents.protocol.player.InteractionHand;
 import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientHeldItemChange;
 import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientInteractEntity;
+import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientPlayerDigging;
 import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientPlayerFlying;
 import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientUseItem;
 import org.bukkit.entity.Player;
 
 /**
- * Translates raw client packets into pipeline calls. Phase 0: every packet is guarded, so a malformed
- * packet is counted and logged instead of breaking the Netty pipeline.
+ * Translates raw client packets into pipeline calls. Every packet is guarded: an error is counted and logged,
+ * never thrown into the Netty pipeline. NOT compiled in this sandbox: verify PacketEvents names on first build.
  */
 public final class PacketHandler extends SimplePacketListenerAbstract {
 
@@ -44,6 +45,8 @@ public final class PacketHandler extends SimplePacketListenerAbstract {
         Pipeline pipe = plugin.pipeline();
 
         synchronized (data) {
+            pipe.packet(data, now);
+
             if (type == PacketType.Play.Client.ANIMATION) {
                 pipe.action(data, new Action(Action.Type.SWING, -1, now));
 
@@ -62,15 +65,27 @@ public final class PacketHandler extends SimplePacketListenerAbstract {
                 int slot = w.getHand() == InteractionHand.MAIN_HAND ? data.currentSlot() : -1;
                 pipe.use(data, now, slot);
 
+            } else if (type == PacketType.Play.Client.PLAYER_DIGGING) {
+                WrapperPlayClientPlayerDigging w = new WrapperPlayClientPlayerDigging(event);
+                if (w.getAction() == com.github.retrooper.packetevents.protocol.player.DiggingAction.RELEASE_USE_ITEM) {
+                    pipe.release(data, now);
+                }
+
             } else if (WrapperPlayClientPlayerFlying.isFlying(type)) {
                 WrapperPlayClientPlayerFlying w = new WrapperPlayClientPlayerFlying(event);
                 boolean hasPos = w.hasPositionChanged();
+                var loc = w.getLocation();
                 double x = 0, y = 0, z = 0;
                 if (hasPos) {
-                    var loc = w.getLocation();
                     x = loc.getX();
                     y = loc.getY();
                     z = loc.getZ();
+                    if (!Double.isFinite(x) || !Double.isFinite(y) || !Double.isFinite(z)) {
+                        pipe.invalid(data, "non-finite position");
+                    }
+                }
+                if (w.hasRotationChanged() && Math.abs(loc.getPitch()) > 90.0001) {
+                    pipe.invalid(data, "pitch " + loc.getPitch() + " beyond +-90");
                 }
                 pipe.move(data, now, hasPos, x, y, z, w.isOnGround());
 
