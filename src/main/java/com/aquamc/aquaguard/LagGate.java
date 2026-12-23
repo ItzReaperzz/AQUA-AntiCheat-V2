@@ -1,6 +1,10 @@
 package com.aquamc.aquaguard;
 
-/** Decides whether timing evidence is trustworthy right now (player connection and server health). */
+/**
+ * Server health and per-player connection quality.
+ * serverHealthy() gates the tick-based checks (server-measured, not client-controllable).
+ * pingOk() no longer silences anything: a bad connection only marks findings as lagSuspect.
+ */
 public final class LagGate {
 
     public record Limits(double maxPing, double maxJitter, double minTps, double maxMspt) {
@@ -26,16 +30,17 @@ public final class LagGate {
         this.mspt = mspt;
     }
 
+    /** Server-side health only. A client cannot change TPS or MSPT. */
     public boolean serverHealthy() {
         Limits l = limits;
         return tps >= l.minTps() && mspt <= l.maxMspt();
     }
 
-    /** Needs at least two ping samples so spread can be measured. */
-    public boolean ok(PlayerData d) {
+    /** True when the player's ping and jitter look normal. Needs two samples to judge jitter. */
+    public boolean pingOk(PlayerData d) {
         if (d.pingSamples() < 2) return false;
         Limits l = limits;
-        return serverHealthy() && d.ping() <= l.maxPing() && d.pingSpread() <= l.maxJitter();
+        return d.ping() <= l.maxPing() && d.pingSpread() <= l.maxJitter();
     }
 
     public String describe() {

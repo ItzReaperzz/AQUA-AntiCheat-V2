@@ -15,6 +15,7 @@ import com.aquamc.aquaguard.checks.MaceSwapCheck;
 import com.aquamc.aquaguard.checks.NoSwingCheck;
 import com.aquamc.aquaguard.checks.NoSwingThrowCheck;
 import com.aquamc.aquaguard.checks.PacketFloodCheck;
+import com.aquamc.aquaguard.checks.TickStreamAnomalyCheck;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -34,7 +35,9 @@ public final class CheckManager {
             Map.entry("PacketFlood", new SettingsLoader.Defaults(60, 1, 3, 6, Map.of("max-packets-per-second", 150.0))),
             Map.entry("NoSwing", SettingsLoader.Defaults.of(60, 3, 6, 10)),
             Map.entry("FastPlace", new SettingsLoader.Defaults(60, 3, 6, 10, Map.of("min-gap-ms", 150.0))),
-            Map.entry("FastBreak", new SettingsLoader.Defaults(60, 3, 6, 10, Map.of("min-gap-ms", 40.0))),
+            Map.entry("FastBreak", new SettingsLoader.Defaults(60, 3, 6, 10, Map.of("same-tick-run", 2.0))),
+            Map.entry("TickStreamAnomaly", new SettingsLoader.Defaults(60, 1, 2, 3, Map.of(
+                    "window-ms", 2000.0, "expected-markers", 40.0, "tolerance", 0.10, "persistence-windows", 3.0))),
             Map.entry("FastBow", new SettingsLoader.Defaults(120, 1, 2, 3, Map.of("min-draw-ms", 900.0))),
             Map.entry("FastProjectile", new SettingsLoader.Defaults(60, 3, 6, 10, Map.of("min-gap-ms", 800.0))),
             Map.entry("ChestStealer", new SettingsLoader.Defaults(120, 1, 2, 3, Map.of(
@@ -63,7 +66,8 @@ public final class CheckManager {
                 new ChestStealerCheck(thresholdsFor("ChestStealer"), paramsFor("ChestStealer")),
                 new ActionInGuiCheck(thresholdsFor("ActionInGui"), paramsFor("ActionInGui")),
                 new AutoClickerMetronomeCheck(thresholdsFor("AutoClickerMetronome"), paramsFor("AutoClickerMetronome")),
-                new AutoClickerSustainedCheck(thresholdsFor("AutoClickerSustained"), paramsFor("AutoClickerSustained")));
+                new AutoClickerSustainedCheck(thresholdsFor("AutoClickerSustained"), paramsFor("AutoClickerSustained")),
+                new TickStreamAnomalyCheck(thresholdsFor("TickStreamAnomaly"), paramsFor("TickStreamAnomaly")));
         reload(cfg, warnings);
     }
 
@@ -96,6 +100,19 @@ public final class CheckManager {
             try {
                 for (Finding f : check.evaluate(d, ctx, now, ok)) sink.onFinding(check, d, f);
                 for (Finding f : check.afterTick(d, now)) sink.onFinding(check, d, f);
+            } catch (Throwable t) {
+                sink.onCheckError(check.name(), t);
+            }
+        }
+    }
+
+    /** Server-clock heartbeat for every enabled check (see Check.onHeartbeat). */
+    public void heartbeat(PlayerData d, long now, FindingSink sink) {
+        for (Check check : checks) {
+            CheckSettings s = settings.get(check.name());
+            if (s == null || !s.enabled()) continue;
+            try {
+                for (Finding f : check.onHeartbeat(d, now)) sink.onFinding(check, d, f);
             } catch (Throwable t) {
                 sink.onCheckError(check.name(), t);
             }

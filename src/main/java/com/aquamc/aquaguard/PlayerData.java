@@ -14,8 +14,9 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
- * Per-player state. Callers must hold the PlayerData monitor (synchronized (data) { ... }) around pipeline
- * calls and sampler writes, so Netty packet threads and the main thread never interleave.
+ * Per-player state. Callers must hold the PlayerData monitor around pipeline calls and sampler writes.
+ * Two clocks are used: client tick markers (client-side, counted by tickEnds) and server ticks (exact,
+ * used for Bukkit-originated events). The client tick stream is validated against the server clock.
  */
 public final class PlayerData {
 
@@ -28,9 +29,10 @@ public final class PlayerData {
     }
 
     private static final String ID_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-    private static final int SWING_TICK_CAP = 200;
-    private static final int SWINGS_PER_TICK_CAP = 400;
+    private static final int ATTACK_TICK_CAP = 200;
+    private static final int ATTACKS_PER_TICK_CAP = 400;
     private static final int INVALID_CAP = 100;
+    private static final long TICK_WINDOW_MS = 2000;
 
     private final UUID uuid;
     private final String name;
@@ -48,24 +50,28 @@ public final class PlayerData {
     private boolean slotKnown;
     private double lastY, fallDistance, peakFall;
     private boolean haveY;
-    private int tickIndex, swingsThisTick;
-    private final ArrayDeque<Integer> swingTicks = new ArrayDeque<>();
-    private final ArrayDeque<Integer> swingsPerTick = new ArrayDeque<>();
+    private int tickIndex, attacksThisTick;
+    private final ArrayDeque<Integer> attackTicks = new ArrayDeque<>();
+    private final ArrayDeque<Integer> attacksPerTick = new ArrayDeque<>();
 
-    // per-check cursors (last timestamp already evaluated), so events are judged once
+    // client tick stream health (set by TickStreamAnomalyCheck on the server heartbeat)
+    private long streamLastEval = Long.MIN_VALUE;
+    private boolean streamOk;
+    private int streamBad;
+
+    // per-check cursors and small state values
     private final Map<String, Long> cursors = new HashMap<>();
-
-    // invalid packet reasons reported by the packet handler, drained at tick end
     private final List<String> invalid = new ArrayList<>();
 
     // use / release and container session state
     private long lastUseAt = -1;
     private boolean containerOpen;
-    private long containerOpenedAt = -1, containerClosedAt = -1;
+    private long containerOpenedAt = -1, containerClosedAt = -1, containerOpenedTick = -1;
 
     // written by the sampler / packet handler
     public volatile boolean modern;
     public volatile boolean bypass;
+    private volatile boolean lagSuspect;
     public volatile String[] hotbar = new String[9];
     private final ArrayDeque<Integer> pings = new ArrayDeque<>();
 
@@ -79,9 +85,7 @@ public final class PlayerData {
     private long caseLastAt;
     private int caseFindings;
 
-    // infrastructure
-    public volatile EffectState effects = EffectState.NONE;
-    public volatile WorldSnapshot world = new WorldSnapshot();
+    // logs (Bukkit-originated logs hold SERVER TICKS; packet logs hold milliseconds)
     public final MovementHistory movement = new MovementHistory(40);
     public final VelocityHistory knockback = new VelocityHistory(16);
     public final EventLog placements = new EventLog(64);
@@ -142,6 +146,11 @@ public final class PlayerData {
 
     public synchronized int caseFindings() { return caseFindings; }
 
+    // ---------------- lag flag ----------------
+
+    public boolean lagSuspect() { return lagSuspect; }
+    public void setLagSuspect(boolean v) { lagSuspect = v; }
+
     // ---------------- client ticks ----------------
 
     public void syncSlot(int slot) {
@@ -156,10 +165,10 @@ public final class PlayerData {
         pending.add(a);
         if (a.type() == Action.Type.SLOT) {
             currentSlot = a.slot();
-        } else if (a.type() == Action.Type.SWING) {
-            swingTicks.addLast(tickIndex);
-            while (swingTicks.size() > SWING_TICK_CAP) swingTicks.pollFirst();
-            swingsThisTick++;
+        } else if (a.type() == Action.Type.ATTACK) {
+            attackTicks.addLast(tickIndex);
+            while (attackTicks.size() > ATTACK_TICK_CAP) attackTicks.pollFirst();
+            attacksThisTick++;
         }
     }
 
@@ -171,18 +180,36 @@ public final class PlayerData {
         pending.clear();
         slotAtTickStart = currentSlot;
         peakFall = fallDistance;
-        swingsPerTick.addLast(swingsThisTick);
-        while (swingsPerTick.size() > SWINGS_PER_TICK_CAP) swingsPerTick.pollFirst();
-        swingsThisTick = 0;
+        attacksPerTick.addLast(attacksThisTick);
+        while (attacksPerTick.size() > ATTACKS_PER_TICK_CAP) attacksPerTick.pollFirst();
+        attacksThisTick = 0;
         tickIndex++;
         tickEnds.addLast(now);
-        while (!tickEnds.isEmpty() && now - tickEnds.peekFirst() > 2000) tickEnds.pollFirst();
+        while (!tickEnds.isEmpty() && now - tickEnds.peekFirst() > TICK_WINDOW_MS) tickEnds.pollFirst();
         return ctx;
     }
 
-    public boolean tickTrusted() {
-        return modern && tickEnds.size() >= 30 && tickEnds.size() <= 50;
+    /** Client tick markers with timestamp in (now - windowMs, now]. */
+    public int tickEndsWithin(long now, long windowMs) {
+        int n = 0;
+        for (long t : tickEnds) if (t <= now && now - t < windowMs) n++;
+        return n;
     }
+
+    /**
+     * Tick-based checks may run only for a modern client whose tick stream the server-side heartbeat
+     * currently considers in range. Before the first good window (about 2 s after the first heartbeat), this is false.
+     */
+    public boolean tickTrusted() {
+        return modern && streamOk;
+    }
+
+    public long streamLastEval() { return streamLastEval; }
+    public void setStreamLastEval(long at) { streamLastEval = at; }
+    public boolean streamOk() { return streamOk; }
+    public void setStreamOk(boolean v) { streamOk = v; }
+    public int streamBad() { return streamBad; }
+    public void setStreamBad(int n) { streamBad = n; }
 
     /** Position update. Fall distance accumulates while airborne and resets on the ground. */
     public void onMove(long now, boolean hasPosition, double x, double y, double z, boolean onGround) {
@@ -196,13 +223,14 @@ public final class PlayerData {
         if (fallDistance > peakFall) peakFall = fallDistance;
     }
 
-    // ---------------- Batch A state ----------------
+    // ---------------- attack-based clicker state (mining swings are NOT counted) ----------------
 
-    public List<Integer> swingTickList() { return new ArrayList<>(swingTicks); }
-    public void clearSwingTicks() { swingTicks.clear(); }
+    public List<Integer> attackTickList() { return new ArrayList<>(attackTicks); }
+    public void clearAttackTicks() { attackTicks.clear(); }
+    public List<Integer> attacksPerTickList() { return new ArrayList<>(attacksPerTick); }
+    public void clearAttacksPerTick() { attacksPerTick.clear(); }
 
-    public List<Integer> swingsPerTickList() { return new ArrayList<>(swingsPerTick); }
-    public void clearSwingsPerTick() { swingsPerTick.clear(); }
+    // ---------------- cursors and small state ----------------
 
     /** Last timestamp evaluated by a check, or Long.MIN_VALUE if none. */
     public long cursor(String key) { return cursors.getOrDefault(key, Long.MIN_VALUE); }
@@ -232,20 +260,23 @@ public final class PlayerData {
         return slot >= 0 && slot < hotbar.length && hotbar[slot] != null ? hotbar[slot] : "";
     }
 
-    public void openContainer(long now) {
+    public void openContainer(long nowMs, long serverTick) {
         containerOpen = true;
-        containerOpenedAt = now;
-        containerOpens.add(now);
+        containerOpenedAt = nowMs;
+        containerOpenedTick = serverTick;
+        containerOpens.add(serverTick);
     }
 
-    public void closeContainer(long now) {
+    public void closeContainer(long nowMs) {
         containerOpen = false;
-        containerClosedAt = now;
+        containerClosedAt = nowMs;
     }
 
     public boolean isContainerOpen() { return containerOpen; }
     public long containerOpenedAt() { return containerOpenedAt; }
     public long containerClosedAt() { return containerClosedAt; }
+    /** Server tick of the last container open, or -1 if none. */
+    public long containerOpenedTick() { return containerOpenedTick; }
 
     // ---------------- ping ----------------
 

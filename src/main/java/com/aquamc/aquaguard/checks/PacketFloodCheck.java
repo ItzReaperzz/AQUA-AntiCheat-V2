@@ -17,6 +17,8 @@ import java.util.function.Supplier;
 public final class PacketFloodCheck extends Check {
     public PacketFloodCheck(Supplier<Thresholds> t, Supplier<Map<String, Double>> p) { super("PacketFlood", t, p); }
 
+    @Override public boolean lagSensitive() { return true; }
+
     @Override
     public List<Finding> evaluate(PlayerData d, TickContext ctx, long now, boolean ok) {
         if (!ok) return List.of();

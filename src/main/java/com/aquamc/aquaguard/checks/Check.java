@@ -13,9 +13,8 @@ import java.util.Map;
 import java.util.function.Supplier;
 
 /**
- * Base class for every detection. Checks are pure logic over one client tick or event log (no Bukkit or
- * PacketEvents), which keeps them unit-testable. Every check reads its own thresholds and named parameters
- * from config.yml, so each check can be tuned on its own.
+ * Base class for every detection. Checks are pure logic over ticks, events or heartbeats (no Bukkit or
+ * PacketEvents), so they are unit-testable. Thresholds and named parameters come from config.yml.
  */
 public abstract class Check {
 
@@ -38,13 +37,15 @@ public abstract class Check {
 
     public String name() { return name; }
 
-    /** Tick-based checks override this. Event-based checks override evaluate(). */
+    /**
+     * True when this check's evidence depends on packet arrival or main-thread event timing. Such checks
+     * still run while the player's ping is high, but their findings are marked lagSuspect.
+     */
+    public boolean lagSensitive() { return false; }
+
     public Finding onTick(PlayerData data, TickContext ctx, long now, boolean ok) { return null; }
 
-    /**
-     * Called at every client tick end. ok=false means lag or an untrusted tick stream: checks that depend on
-     * timing must return nothing (and should still advance their cursors so lag bursts are never judged later).
-     */
+    /** Called at every client tick end. ok=false means the tick stream or server health is not usable. */
     public List<Finding> evaluate(PlayerData data, TickContext ctx, long now, boolean ok) {
         Finding f = onTick(data, ctx, now, ok);
         return f == null ? List.of() : List.of(f);
@@ -55,39 +56,64 @@ public abstract class Check {
     /** Called (main thread) when a pearl / wind charge is launched by this player. */
     public List<Finding> onLaunch(PlayerData data, long now) { return List.of(); }
 
+    /** Called every 100 ms by the server clock, whether or not the client sends tick markers. */
+    public List<Finding> onHeartbeat(PlayerData data, long now) { return List.of(); }
+
     /** A named numeric parameter from config.yml, or the given default. */
     protected double param(String key, double def) {
         Double v = params.get().get(key);
         return v == null ? def : v;
     }
 
-    /** Counts one event in this check's window and returns a Finding once the LOW threshold is reached. */
+    /**
+     * Counts one event in this check's window and returns a Finding once the LOW threshold is reached.
+     * Lag-suspect findings use a separate counter, so bad-connection evidence never inflates normal severity.
+     */
     protected Finding finding(PlayerData data, String info, long now) {
         Thresholds t = thresholds.get();
-        int count = data.counter(name).add(now, t.windowMs());
+        boolean lag = lagSensitive() && data.lagSuspect();
+        int count = data.counter(lag ? name + ":lag" : name).add(now, t.windowMs());
         Severity sev = t.severity(count);
         if (sev == null) return null;
-        return new Finding(sev, info + " (" + count + " in " + (t.windowMs() / 1000) + "s)");
+        return new Finding(sev, info + " (" + count + " in " + (t.windowMs() / 1000) + "s)", lag);
     }
 
-    /** Events logged since this check last looked at this log. The cursor advances even when judging is skipped. */
+    /** Events logged since this check last looked at this log (by sequence number). Advances even when judging is skipped. */
     protected Fresh fresh(PlayerData data, EventLog log, String key) {
-        long prev = data.cursor(key);
-        List<Long> times = log.since(prev);
-        if (!times.isEmpty()) data.setCursor(key, times.get(times.size() - 1));
-        return new Fresh(prev, times);
+        long afterSeq = data.cursor(key);
+        if (afterSeq == Long.MIN_VALUE) afterSeq = 0;
+        long prevValue = data.cursor(key + "#value");
+        List<EventLog.Seen> seen = log.sinceSeq(afterSeq);
+        List<Long> times = new ArrayList<>(seen.size());
+        for (EventLog.Seen e : seen) times.add(e.value());
+        if (!seen.isEmpty()) {
+            data.setCursor(key, seen.get(seen.size() - 1).seq());
+            data.setCursor(key + "#value", times.get(times.size() - 1));
+        }
+        return new Fresh(prevValue, times);
     }
 
-    /** Gaps between consecutive fresh events that are shorter than minGap (ms). */
-    protected static List<Long> gapsBelow(Fresh f, long minGap) {
+    /**
+     * Gaps in server ticks between consecutive fresh events, keeping only gaps strictly below minTicks and
+     * strictly above zero. A zero gap means both events landed in one server tick (bunching), which is not evidence.
+     */
+    protected static List<Long> gapsBelowTicks(Fresh f, long minTicks) {
         List<Long> out = new ArrayList<>();
         long prev = f.prev();
         boolean has = prev != Long.MIN_VALUE;
         for (long t : f.times()) {
-            if (has && t - prev < minGap) out.add(t - prev);
+            if (has) {
+                long gap = t - prev;
+                if (gap > 0 && gap < minTicks) out.add(gap);
+            }
             prev = t;
             has = true;
         }
         return out;
+    }
+
+    /** Milliseconds to whole server ticks, rounded up (50 ms per tick). */
+    protected static long msToTicks(double ms) {
+        return (long) Math.ceil(ms / 50.0);
     }
 }

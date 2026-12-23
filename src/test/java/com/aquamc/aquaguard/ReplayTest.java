@@ -41,9 +41,11 @@ class ReplayTest {
     }
 
     @Test
-    void lagSpikeSuppressesOtherwiseFlaggingLunge() throws Exception {
-        assertTrue(ReplayRunner.run(load("lunge_laggy.trace")).isEmpty(),
-                "lag gate must stop timing checks when jitter is 300 ms");
+    void highPingNoLongerSilencesTickBasedLunge() throws Exception {
+        // Audit fix: the client controls its ping, so a 300 ms spread must not switch tick checks off.
+        List<ReplayRunner.Hit> lunge = hitsFor(ReplayRunner.run(load("lunge_laggy.trace")), "LungeSwap");
+        assertEquals(1, lunge.size());                  // LOW fires on the third cycle
+        assertTrue(lunge.stream().allMatch(ReplayRunner.Hit::eligible));
     }
 
     @Test

@@ -15,8 +15,9 @@ import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientUs
 import org.bukkit.entity.Player;
 
 /**
- * Translates raw client packets into pipeline calls. Every packet is guarded: an error is counted and logged,
- * never thrown into the Netty pipeline. NOT compiled in this sandbox: verify PacketEvents names on first build.
+ * Translates raw client packets into pipeline calls. The client version is read from EVERY packet, not only from
+ * tick markers, so a client that suppresses markers is still recognised as modern (and therefore checked).
+ * Every packet is guarded. Not compiled in this sandbox (plugin glue).
  */
 public final class PacketHandler extends SimplePacketListenerAbstract {
 
@@ -45,6 +46,7 @@ public final class PacketHandler extends SimplePacketListenerAbstract {
         Pipeline pipe = plugin.pipeline();
 
         synchronized (data) {
+            data.modern = event.getUser().getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2);
             pipe.packet(data, now);
 
             if (type == PacketType.Play.Client.ANIMATION) {
@@ -90,7 +92,6 @@ public final class PacketHandler extends SimplePacketListenerAbstract {
                 pipe.move(data, now, hasPos, x, y, z, w.isOnGround());
 
             } else if (type == PacketType.Play.Client.CLIENT_TICK_END) {
-                data.modern = event.getUser().getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_21_2);
                 pipe.tickEnd(data, now, plugin.lagGate());
             }
         }

@@ -17,6 +17,8 @@ import java.util.function.Supplier;
 public final class ActionInGuiCheck extends Check {
     public ActionInGuiCheck(Supplier<Thresholds> t, Supplier<Map<String, Double>> p) { super("ActionInGui", t, p); }
 
+    @Override public boolean lagSensitive() { return true; }
+
     @Override
     public List<Finding> evaluate(PlayerData d, TickContext ctx, long now, boolean ok) {
         if (!ok || !d.isContainerOpen()) return List.of();

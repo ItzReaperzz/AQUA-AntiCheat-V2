@@ -19,6 +19,7 @@ vl-decay-seconds: 60
 flags-log:
   max-mb: 5
   keep: 3
+  queue-capacity: 10000   # bounded queue; lines beyond this are dropped and counted
 
 lag:
   max-ping: 250
@@ -84,7 +85,7 @@ checks:
     low: 3
     medium: 6
     high: 10
-    min-gap-ms: 150
+    min-gap-ms: 150    # converted to whole server ticks, rounded up (3 ticks = flags only 1-2 tick gaps)
   FastBreak:
     enabled: true
     mode: shadow
@@ -92,7 +93,7 @@ checks:
     low: 3
     medium: 6
     high: 10
-    min-gap-ms: 40
+    same-tick-run: 2   # consecutive breaks completed in the same server tick
   FastBow:
     enabled: true
     mode: shadow
@@ -145,3 +146,14 @@ checks:
     high: 3
     window-ticks: 120
     max-clicks-window: 96
+  TickStreamAnomaly:
+    enabled: true
+    mode: shadow
+    window-seconds: 60
+    low: 1
+    medium: 2
+    high: 3
+    window-ms: 2000
+    expected-markers: 40
+    tolerance: 0.10
+    persistence-windows: 3

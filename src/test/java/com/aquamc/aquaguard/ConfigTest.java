@@ -76,29 +76,19 @@ class ConfigTest {
     }
 
     @Test
-    void lagGateRejectsSingleSampleSpikeAndStallAndJitter() {
+    void lagGateReportsPingWithoutGatingServerChecks() {
         LagGate gate = new LagGate(new LagGate.Limits(250, 100, 18.5, 40));
-        PlayerData d = new PlayerData(UUID.randomUUID(), "Tester");
         gate.updateServer(20.0, 10.0);
-        assertFalse(gate.ok(d));                        // no samples yet
-
+        PlayerData d = new PlayerData(UUID.randomUUID(), "Tester");
+        assertFalse(gate.pingOk(d));                    // no samples yet
         d.addPing(60);
         d.addPing(70);
-        assertTrue(gate.ok(d));
-
-        d.addPing(300);                                  // ping above 250
-        assertFalse(gate.ok(d));
-
-        PlayerData jittery = new PlayerData(UUID.randomUUID(), "Jittery");
-        jittery.addPing(40);
-        jittery.addPing(180);                            // spread 140 > 100
-        assertFalse(gate.ok(jittery));
-
-        gate.updateServer(17.0, 10.0);                   // server below 18.5 TPS
-        PlayerData fine = new PlayerData(UUID.randomUUID(), "Fine");
-        fine.addPing(60);
-        fine.addPing(65);
-        assertFalse(gate.ok(fine));
+        assertTrue(gate.pingOk(d));
+        d.addPing(300);                                  // ping above 250: reported, not gating
+        assertFalse(gate.pingOk(d));
+        assertTrue(gate.serverHealthy(), "a client-side ping spike must not mark the server unhealthy");
+        gate.updateServer(17.0, 10.0);                   // server below 18.5 TPS: gates everything
+        assertFalse(gate.serverHealthy());
     }
 
     @Test
@@ -107,7 +97,7 @@ class ConfigTest {
         PlayerData d = new PlayerData(UUID.randomUUID(), "Tester");
         d.addPing(60);
         d.addPing(62);
-        assertFalse(Pipeline.ok(d, gate));              // untrusted: no tick markers yet
+        assertFalse(Pipeline.ok(d, gate));              // untrusted: stream not validated yet
         d.modern = true;
         d.bypass = true;
         assertFalse(Pipeline.ok(d, gate));              // bypass permission never gets checked

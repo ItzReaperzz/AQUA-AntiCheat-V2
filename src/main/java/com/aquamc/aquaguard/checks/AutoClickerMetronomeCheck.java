@@ -15,7 +15,7 @@ import java.util.function.Supplier;
 
 /**
  * Click gaps measured in client ticks (immune to ping). Flags when almost every gap in a block of clicks is the
- * same length. Mining also swings, so this is EXPERIMENTAL.
+ * same length. Counts attack packets (entity hits) only, so mining swings are excluded. Air-click macros are not covered.
  */
 public final class AutoClickerMetronomeCheck extends Check {
     public AutoClickerMetronomeCheck(Supplier<Thresholds> t, Supplier<Map<String, Double>> p) { super("AutoClickerMetronome", t, p); }
@@ -25,7 +25,7 @@ public final class AutoClickerMetronomeCheck extends Check {
         if (!ok) return List.of();
         int need = (int) param("sample-gaps", 80);
         double agree = param("min-agreement", 0.97);
-        List<Integer> ticks = d.swingTickList();
+        List<Integer> ticks = d.attackTickList();
         if (ticks.size() < need + 1) return List.of();
         List<Integer> recent = ticks.subList(ticks.size() - need - 1, ticks.size());
         Map<Integer, Integer> counts = new HashMap<>();
@@ -34,10 +34,10 @@ public final class AutoClickerMetronomeCheck extends Check {
         for (Map.Entry<Integer, Integer> e : counts.entrySet()) {
             if (e.getValue() > bestCount) { bestCount = e.getValue(); bestGap = e.getKey(); }
         }
-        d.clearSwingTicks();
+        d.clearAttackTicks();
         double frac = bestCount / (double) need;
         if (frac < agree) return List.of();
-        Finding f = finding(d, String.format("%.0f%% of %d click gaps are exactly %d ticks", frac * 100, need, bestGap), now);
+        Finding f = finding(d, String.format("%.0f%% of %d attack gaps are exactly %d ticks", frac * 100, need, bestGap), now);
         return f == null ? List.of() : List.of(f);
     }
 }

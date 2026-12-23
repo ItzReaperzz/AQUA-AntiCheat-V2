@@ -17,9 +17,8 @@ import java.util.UUID;
 import java.util.function.Consumer;
 
 /**
- * Main-thread Bukkit events the packet stream does not give directly (placements, breaks, container sessions,
- * totem pops, server knockback). Each write runs under the player monitor and goes through the Pipeline.
- * Not compiled in this sandbox (needs the Paper API): verify on the first GitHub build.
+ * Main-thread Bukkit events. Times are SERVER TICKS from the plugin's own tick counter (one increment per
+ * main-thread tick), so gaps are exact and immune to packet jitter. Not compiled in this sandbox (plugin glue).
  */
 public final class BukkitListeners implements Listener {
 
@@ -35,14 +34,14 @@ public final class BukkitListeners implements Listener {
 
     @EventHandler(ignoreCancelled = true)
     public void onPlace(BlockPlaceEvent e) {
-        long now = System.currentTimeMillis();
-        with(e.getPlayer().getUniqueId(), d -> plugin.pipeline().place(d, now));
+        long tick = plugin.serverTick();
+        with(e.getPlayer().getUniqueId(), d -> plugin.pipeline().place(d, tick));
     }
 
     @EventHandler(ignoreCancelled = true)
     public void onBreak(BlockBreakEvent e) {
-        long now = System.currentTimeMillis();
-        with(e.getPlayer().getUniqueId(), d -> plugin.pipeline().breakBlock(d, now));
+        long tick = plugin.serverTick();
+        with(e.getPlayer().getUniqueId(), d -> plugin.pipeline().breakBlock(d, tick));
     }
 
     @EventHandler
@@ -50,7 +49,8 @@ public final class BukkitListeners implements Listener {
         HumanEntity h = e.getPlayer();
         if (!(h instanceof Player p)) return;
         long now = System.currentTimeMillis();
-        with(p.getUniqueId(), d -> plugin.pipeline().containerOpen(d, now));
+        long tick = plugin.serverTick();
+        with(p.getUniqueId(), d -> plugin.pipeline().containerOpen(d, now, tick));
     }
 
     @EventHandler
@@ -64,8 +64,8 @@ public final class BukkitListeners implements Listener {
     @EventHandler
     public void onClick(InventoryClickEvent e) {
         if (!(e.getWhoClicked() instanceof Player p)) return;
-        long now = System.currentTimeMillis();
-        with(p.getUniqueId(), d -> plugin.pipeline().containerClick(d, now));
+        long tick = plugin.serverTick();
+        with(p.getUniqueId(), d -> plugin.pipeline().containerClick(d, tick));
     }
 
     @EventHandler

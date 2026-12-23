@@ -19,7 +19,7 @@ public final class LaunchListener implements Listener {
         PlayerData data = plugin.peek(player.getUniqueId());
         if (data == null) return;
         synchronized (data) {
-            plugin.pipeline().launch(data, System.currentTimeMillis(), type);
+            plugin.pipeline().launch(data, System.currentTimeMillis(), plugin.serverTick(), type);
         }
     }
 }

@@ -17,15 +17,17 @@ import java.util.function.Supplier;
 public final class FastProjectileCheck extends Check {
     public FastProjectileCheck(Supplier<Thresholds> t, Supplier<Map<String, Double>> p) { super("FastProjectile", t, p); }
 
+    @Override public boolean lagSensitive() { return true; }
+
     @Override
     public List<Finding> evaluate(PlayerData d, TickContext ctx, long now, boolean ok) {
         List<Finding> out = new ArrayList<>();
-        long min = (long) param("min-gap-ms", 800);
+        long min = msToTicks(param("min-gap-ms", 800));
         for (Map.Entry<String, EventLog> e : new ArrayList<>(d.launchLogs.entrySet())) {
             Fresh f = fresh(d, e.getValue(), name() + ":" + e.getKey());
             if (!ok) continue;
-            for (long gap : gapsBelow(f, min)) {
-                Finding x = finding(d, e.getKey() + " thrown " + gap + " ms after the previous one", now);
+            for (long gap : gapsBelowTicks(f, min)) {
+                Finding x = finding(d, e.getKey() + " thrown " + gap + " tick(s) after the previous one", now);
                 if (x != null) out.add(x);
             }
         }

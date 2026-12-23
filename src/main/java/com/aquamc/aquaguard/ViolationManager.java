@@ -11,13 +11,13 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.LongAdder;
 
 /**
- * Turns findings into: a flags.log line (always), a shadow count (shadow mode), and a staff alert (alert mode,
- * with cooldown and circuit breaker). There is no punishment path in this class or anywhere else.
+ * Turns findings into a flags.log line (always), a shadow count, and a staff alert when AlertPolicy allows it.
+ * Lag-suspect findings are logged and counted separately. There is no punishment path.
  */
 public final class ViolationManager implements FindingSink {
 
     private final AquaGuard plugin;
-    private final Map<String, LongAdder> shadowCounts = new ConcurrentHashMap<>();
+    private final Map<String, LongAdder> unalertedCounts = new ConcurrentHashMap<>();
     private final Map<String, Map<UUID, Long>> recent = new HashMap<>();
     private final Map<String, Long> pausedUntil = new HashMap<>();
 
@@ -32,10 +32,9 @@ public final class ViolationManager implements FindingSink {
 
         int vl = data.addVl(name);
         String caseId = data.touchCase(now);
-        String effective = "shadow";
+        String effective;
 
-        if (s != null && s.alerts()) {
-            effective = "alert";
+        if (AlertPolicy.eligibleForAlert(f, s)) {
             if (pausedUntil.getOrDefault(name, 0L) > now) {
                 effective = "muted";
             } else if (breakerTrips(name, data.uuid(), now)) {
@@ -46,9 +45,15 @@ public final class ViolationManager implements FindingSink {
                         "&eMany players flagged &b" + name + " &eat once - alerts for it paused (likely a lag/server issue).",
                         "Many players flagged **" + name + "** at once. Alerts paused for " + (pauseMs / 60000)
                                 + " min (likely a lag or server issue, not cheaters).");
+            } else {
+                effective = "alert";
             }
+        } else {
+            effective = (s != null && s.alerts() && f.lagSuspect()) ? "lag-suspect" : "shadow";
         }
-        if (effective.equals("shadow")) shadowCounts.computeIfAbsent(name, k -> new LongAdder()).increment();
+        if (!effective.equals("alert") && !effective.equals("muted")) {
+            unalertedCounts.computeIfAbsent(name, k -> new LongAdder()).increment();
+        }
 
         plugin.flagLog().log(String.join(" | ",
                 Instant.ofEpochMilli(now).toString(), caseId, data.name(), data.uuid().toString(), name,
@@ -93,10 +98,10 @@ public final class ViolationManager implements FindingSink {
         return out;
     }
 
-    /** Findings that were only logged (shadow mode), per check. */
+    /** Findings that were not alerted (shadow or lag-suspect), per check. */
     public Map<String, Long> shadowCounts() {
         Map<String, Long> out = new TreeMap<>();
-        shadowCounts.forEach((k, v) -> out.put(k, v.sum()));
+        unalertedCounts.forEach((k, v) -> out.put(k, v.sum()));
         return out;
     }
 }

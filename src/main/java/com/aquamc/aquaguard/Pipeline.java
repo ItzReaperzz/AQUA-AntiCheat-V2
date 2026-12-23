@@ -1,8 +1,9 @@
 package com.aquamc.aquaguard;
 
 /**
- * The single entry point for packet and event data. Packet listeners, Bukkit listeners and the replay harness
- * all call these methods, so tests exercise the same path as production. Callers must hold the PlayerData monitor.
+ * Single entry point for packet and event data. Live server and replay harness use the same methods.
+ * Times for Bukkit-originated events are SERVER TICKS (exact, main-thread); packet times are milliseconds.
+ * Callers must hold the PlayerData monitor.
  */
 public final class Pipeline {
 
@@ -14,9 +15,12 @@ public final class Pipeline {
         this.sink = sink;
     }
 
-    /** Timing evidence is trusted only for unbypassed modern clients on a stable connection and server. */
+    /**
+     * Tick-based checks run only when: not bypassed, the client's tick stream is currently in range
+     * (TickStreamAnomaly), and the server itself is healthy. Client ping is deliberately NOT part of this.
+     */
     public static boolean ok(PlayerData d, LagGate gate) {
-        return !d.bypass && d.tickTrusted() && gate.ok(d);
+        return !d.bypass && d.tickTrusted() && gate.serverHealthy();
     }
 
     public void action(PlayerData d, Action a) { d.record(a); }
@@ -35,31 +39,34 @@ public final class Pipeline {
         d.onMove(now, hasPos, x, y, z, onGround);
     }
 
-    /** Every received play packet (for flood detection). */
     public void packet(PlayerData d, long now) { d.packets.add(now); }
 
-    /** A packet field the protocol cannot produce (e.g. NaN coordinate). */
     public void invalid(PlayerData d, String reason) { d.addInvalid(reason); }
 
-    public void place(PlayerData d, long now) { d.placements.add(now); }
+    public void place(PlayerData d, long serverTick) { d.placements.add(serverTick); }
 
-    public void breakBlock(PlayerData d, long now) { d.breaks.add(now); }
+    public void breakBlock(PlayerData d, long serverTick) { d.breaks.add(serverTick); }
 
-    public void containerOpen(PlayerData d, long now) { d.openContainer(now); }
+    public void containerOpen(PlayerData d, long nowMs, long serverTick) { d.openContainer(nowMs, serverTick); }
 
-    public void containerClose(PlayerData d, long now) { d.closeContainer(now); }
+    public void containerClose(PlayerData d, long nowMs) { d.closeContainer(nowMs); }
 
-    public void containerClick(PlayerData d, long now) { d.containerClicks.add(now); }
+    public void containerClick(PlayerData d, long serverTick) { d.containerClicks.add(serverTick); }
 
     public void tickEnd(PlayerData d, long now, LagGate gate) {
+        d.setLagSuspect(!gate.pingOk(d));
         TickContext ctx = d.endTick(now);
         checks.run(d, ctx, now, ok(d, gate), sink);
     }
 
-    public void launch(PlayerData d, long now, String itemType) {
-        d.launchLogs.computeIfAbsent(itemType, k -> new EventLog(64)).add(now);
-        checks.onLaunch(d, now, sink);
+    /** Server-clock heartbeat (every 100 ms). Drives the client tick-stream health check. */
+    public void heartbeat(PlayerData d, long now, LagGate gate) {
+        d.setLagSuspect(!gate.pingOk(d));
+        checks.heartbeat(d, now, sink);
     }
 
-    public void launch(PlayerData d, long now) { launch(d, now, "ENDER_PEARL"); }
+    public void launch(PlayerData d, long nowMs, long serverTick, String itemType) {
+        d.launchLogs.computeIfAbsent(itemType, k -> new EventLog(64)).add(serverTick);
+        checks.onLaunch(d, nowMs, sink);
+    }
 }

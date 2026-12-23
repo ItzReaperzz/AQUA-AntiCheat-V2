@@ -31,6 +31,9 @@ public final class Roadmap {
             impl("AutoPearlCatch", "Throw macros", CheckStatus.IMPLEMENTED, "NoSwingThrow", "ThrowMacro:NoSwingThrow, CORE"),
             impl("MaceSwap", "Mace", CheckStatus.EXPERIMENTAL, "MaceSwap", "no guide rule; alert-only by design"),
 
+            // ---- Audit fixes (implemented, shadow by default) ----
+            impl("TickStreamAnomaly", "Exploits", CheckStatus.EXPERIMENTAL, "TickStreamAnomaly", "tick markers outside +-10% of 20/s on the server clock; flags suppression and timers, which also disable tick checks"),
+
             // ---- Batch A (implemented, shadow by default) ----
             impl("InvalidPackets", "Exploits", CheckStatus.IMPLEMENTED, "InvalidPackets", "non-finite coordinates, pitch beyond +-90"),
             impl("PacketFlood", "Exploits", CheckStatus.EXPERIMENTAL, "PacketFlood", "lag-gated; server rate limits are the real protection"),

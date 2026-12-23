@@ -17,6 +17,8 @@ import java.util.function.Supplier;
 public final class FastBowCheck extends Check {
     public FastBowCheck(Supplier<Thresholds> t, Supplier<Map<String, Double>> p) { super("FastBow", t, p); }
 
+    @Override public boolean lagSensitive() { return true; }
+
     @Override
     public List<Finding> evaluate(PlayerData d, TickContext ctx, long now, boolean ok) {
         List<Finding> out = new ArrayList<>();

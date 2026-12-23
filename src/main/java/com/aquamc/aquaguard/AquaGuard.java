@@ -2,8 +2,6 @@ package com.aquamc.aquaguard;
 
 import com.github.retrooper.packetevents.PacketEvents;
 import org.bukkit.Bukkit;
-import org.bukkit.Location;
-import org.bukkit.World;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
@@ -11,8 +9,6 @@ import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
 import org.bukkit.plugin.java.JavaPlugin;
-import org.bukkit.potion.PotionEffect;
-import org.bukkit.potion.PotionEffectType;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -21,6 +17,11 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
+/**
+ * Plugin entry point. Audit fixes: no block or effect sampling (nothing consumed it), a server tick counter for
+ * exact event timing, a server-clock heartbeat for tick-stream health, and a bounded log queue.
+ * Not compiled in this sandbox (plugin glue).
+ */
 public final class AquaGuard extends JavaPlugin implements Listener {
 
     private final Map<UUID, PlayerData> players = new ConcurrentHashMap<>();
@@ -36,6 +37,7 @@ public final class AquaGuard extends JavaPlugin implements Listener {
     private Pipeline pipeline;
     private PacketHandler packetHandler;
     private volatile int online;
+    private volatile long serverTick;
 
     @Override
     public void onEnable() {
@@ -58,14 +60,18 @@ public final class AquaGuard extends JavaPlugin implements Listener {
         pm.registerEvents(new BukkitListeners(this), this);
         getCommand("aquaguard").setExecutor(new AquaGuardCommand(this));
 
-        // Main-thread sampler every 2 ticks: hotbar, held slot, bypass, effects, block snapshot; ping every 10 ticks.
+        // Exact server tick counter: one increment per main-thread tick.
+        Bukkit.getScheduler().runTaskTimer(this, () -> serverTick++, 1L, 1L);
+
+        // Server heartbeat every 2 ticks (100 ms): hotbar, held slot, bypass, ping sampling, tick-stream check.
         Bukkit.getScheduler().runTaskTimer(this, () -> {
             boolean pingRound = (samplerRound++ % 5) == 0;
             lagGate.updateServer(Bukkit.getTPS()[0], Bukkit.getAverageTickTime());
             online = Bukkit.getOnlinePlayers().size();
+            long now = System.currentTimeMillis();
             for (Player p : Bukkit.getOnlinePlayers()) {
                 PlayerData d = players.get(p.getUniqueId());
-                if (d != null) sample(p, d, pingRound);
+                if (d != null) sample(p, d, pingRound, now);
             }
         }, 2L, 2L);
 
@@ -81,51 +87,21 @@ public final class AquaGuard extends JavaPlugin implements Listener {
                 + checks.all().size() + " implemented check(s), all in shadow mode unless configured otherwise.");
     }
 
-    private void sample(Player p, PlayerData d, boolean pingRound) {
+    private void sample(Player p, PlayerData d, boolean pingRound, long now) {
         PlayerInventory inv = p.getInventory();
         String[] hb = new String[9];
         for (int i = 0; i < 9; i++) {
             ItemStack it = inv.getItem(i);
             hb[i] = it == null ? "" : it.getType().name();
         }
-        WorldSnapshot snap = snapshotAround(p.getLocation());
-        EffectState fx = effectsOf(p);
         boolean bypass = p.hasPermission("aquaguard.bypass");
         if (pingRound) d.addPing(p.getPing());
         synchronized (d) {
             d.hotbar = hb;
             d.syncSlot(inv.getHeldItemSlot());
             d.bypass = bypass;
-            d.effects = fx;
-            d.world = snap;
+            pipeline.heartbeat(d, now, lagGate);
         }
-    }
-
-    private static WorldSnapshot snapshotAround(Location loc) {
-        WorldSnapshot snap = new WorldSnapshot();
-        World w = loc.getWorld();
-        if (w == null) return snap;
-        int bx = loc.getBlockX(), by = loc.getBlockY(), bz = loc.getBlockZ();
-        for (int dx = -1; dx <= 1; dx++)
-            for (int dy = -2; dy <= 0; dy++)
-                for (int dz = -1; dz <= 1; dz++) {
-                    int x = bx + dx, y = by + dy, z = bz + dz;
-                    snap.put(x, y, z, w.getBlockAt(x, y, z).getType().isSolid());
-                }
-        return snap;
-    }
-
-    private static EffectState effectsOf(Player p) {
-        int speed = -1, jump = -1, lev = -1, sf = -1;
-        for (PotionEffect e : p.getActivePotionEffects()) {
-            PotionEffectType t = e.getType();
-            int a = e.getAmplifier();
-            if (t.equals(PotionEffectType.SPEED)) speed = a;
-            else if (t.equals(PotionEffectType.JUMP_BOOST)) jump = a;
-            else if (t.equals(PotionEffectType.LEVITATION)) lev = a;
-            else if (t.equals(PotionEffectType.SLOW_FALLING)) sf = a;
-        }
-        return new EffectState(speed, jump, lev, sf);
     }
 
     @Override
@@ -151,7 +127,6 @@ public final class AquaGuard extends JavaPlugin implements Listener {
         return new ArrayList<>(warnings);
     }
 
-    /** Errors are counted; the first 20 and then every 500th are logged so a broken packet cannot flood the console. */
     public void recordInternalError(String where, Throwable t) {
         long n = internalErrors.incrementAndGet();
         if (n <= 20 || n % 500 == 0) {
@@ -168,6 +143,9 @@ public final class AquaGuard extends JavaPlugin implements Listener {
     public PlayerData peek(UUID id) { return players.get(id); }
 
     public int onlineCount() { return online; }
+
+    /** Exact server tick, incremented once per main-thread tick. */
+    public long serverTick() { return serverTick; }
 
     public List<String> warnings() { return warnings; }
 
