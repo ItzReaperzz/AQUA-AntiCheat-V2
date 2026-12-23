@@ -46,3 +46,19 @@ There is no punishment setting. Checks only log, count, or alert staff.
 - The hotbar is sampled every 2 ticks, so a swap right after an inventory change can be misread for ~100 ms.
 - Clients older than 1.21.2 send no tick-end marker, so these checks do not run for them.
 - Bedrock (Geyser) players are not specially handled yet.
+
+
+## Build on Windows (no Gradle install needed)
+
+Requires Java 21 (Temurin JDK 21 works).
+
+    gradlew.bat clean build
+
+The first run downloads Gradle 8.10.2 and every dependency declared in build.gradle
+(Paper API and PacketEvents). Output: build\libs\AquaGuard-0.4.1.jar.
+Use `gradlew.bat build --refresh-dependencies` to force a re-download.
+Tests run as part of `build`; a failing test fails the build.
+
+## Bundled dependencies
+- `libs/packetevents-spigot-2.11.1.jar` is included (PacketEvents 2.11.1 release jar).
+- Paper API and JUnit are downloaded by Gradle on first build (they are too large to bundle here).

@@ -3,7 +3,7 @@ plugins {
 }
 
 group = 'com.aquamc'
-version = '0.4.0'
+version = '0.4.1'
 
 java {
     toolchain.languageVersion = JavaLanguageVersion.of(21)
@@ -18,7 +18,8 @@ repositories {
 dependencies {
     compileOnly 'io.papermc.paper:paper-api:1.21.11-R0.1-SNAPSHOT'
     // PacketEvents is installed on the server as its own plugin (see plugin.yml "depend").
-    compileOnly 'com.github.retrooper:packetevents-spigot:2.11.1'
+    // Bundled offline in libs/ (downloaded from the PacketEvents 2.11.1 GitHub release)
+    compileOnly files('libs/packetevents-spigot-2.11.1.jar')
 
     testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.10.2'
