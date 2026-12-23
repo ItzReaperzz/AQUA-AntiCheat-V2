@@ -19,12 +19,9 @@ jobs:
         with:
           gradle-version: '8.10.2'
 
-      - name: Build jar
-        run: gradle jar
-
-      - name: Run unit tests
-        run: gradle test
-        continue-on-error: true
+      # Phase 0: a failing unit test now fails the build (no continue-on-error).
+      - name: Build and test
+        run: gradle build
 
       - uses: actions/upload-artifact@v4
         with:
